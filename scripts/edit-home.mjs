@@ -233,6 +233,64 @@ for (const swap of SWAPS) {
   }
 }
 
+/* 3b. The farmhouse card becomes a warehouse ----------------------- */
+
+/*
+ * Same card, different project: title, description and photograph all change
+ * together. The replacements are scoped to the card so a common word like the
+ * old title cannot match somewhere else on the page.
+ */
+const RECONTENT = [
+  {
+    name: "Caserío -> Almacén",
+    cls: "framer-zxnsmm-container",
+    oldId: "hALoPWrL9COA5FZkxfBBznc.png",
+    file: "/img/paneles-cubierta-almacen.jpg",
+    alt: "Tres campos de paneles solares sobre la cubierta metálica de un almacén",
+    oldTitle: "Caserío",
+    title: "Almacén",
+    oldText:
+      "Instalación de autoconsumo en un caserío rodeado de prados. Estructura adaptada a la cubierta de teja, sin alterar el aspecto tradicional del edificio.",
+    text:
+      "Autoconsumo sobre la cubierta metálica de un almacén. Tres campos de módulos repartidos a lo largo de la chapa para distribuir la carga y dejar libres los lucernarios y los pasos de mantenimiento.",
+  },
+];
+
+for (const card of RECONTENT) {
+  const at = chunk.indexOf("className:`" + card.cls + "`");
+  if (at < 0) throw new Error(`${card.name}: card not found in the module`);
+  const start = enclosingCall(chunk, at, 3);
+  const end = endOfCall(chunk, start);
+  let slice = chunk.slice(start, end);
+
+  if (!slice.includes(card.oldTitle)) log.push(`${card.name}: module already updated`);
+  else {
+    slice = repoint(slice, card, { html: false })
+      .split("`" + card.oldTitle + "`")
+      .join("`" + card.title + "`")
+      .split(card.oldText)
+      .join(card.text)
+      .replace(/\},`[^`]*`\)/, "},`" + card.alt + "`)");
+    chunk = chunk.slice(0, start) + slice + chunk.slice(end);
+    log.push(`${card.name}: module updated`);
+  }
+
+  const range = divRange(html, card.cls);
+  if (!range) throw new Error(`${card.name}: card not found in the markup`);
+  let cardHtml = html.slice(range[0], range[1]);
+  if (!cardHtml.includes(card.oldTitle)) log.push(`${card.name}: markup already updated`);
+  else {
+    cardHtml = repoint(cardHtml, card, { html: true })
+      .split(">" + card.oldTitle + "<")
+      .join(">" + card.title + "<")
+      .split(card.oldText)
+      .join(card.text)
+      .replace(/alt="[^"]*"/, `alt="${card.alt}"`);
+    html = html.slice(0, range[0]) + cardHtml + html.slice(range[1]);
+    log.push(`${card.name}: markup updated`);
+  }
+}
+
 /* 4. One row for the two cards left alone ------------------------- */
 
 /*
