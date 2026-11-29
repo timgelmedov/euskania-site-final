@@ -85,6 +85,8 @@ function spliceSibling(text, start, end) {
 }
 
 const PURE = "/*#__PURE__*/ p(";
+/** Rows are emitted with the array-children helper, so the callee varies. */
+const PURE_ANY = "/*#__PURE__*/ ";
 
 /** Start of the Nth enclosing `/*#__PURE__*\/ p(` above `index`. */
 function enclosingCall(text, index, levels) {
@@ -153,7 +155,7 @@ const DROP_CARDS = [
 ];
 
 for (const card of DROP_CARDS) {
-  const at = chunk.indexOf(card.cls);
+  const at = chunk.indexOf("className:`" + card.cls + "`");
   if (at < 0) log.push(`${card.name}: already gone from the module`);
   else {
     // The card sits three calls up: the breakpoint wrapper around the appear
@@ -209,7 +211,7 @@ function repoint(slice, swap, { html: isHtml }) {
 }
 
 for (const swap of SWAPS) {
-  const at = chunk.indexOf(swap.cls);
+  const at = chunk.indexOf("className:`" + swap.cls + "`");
   if (at < 0) throw new Error(`${swap.name}: card not found in the module`);
   if (!chunk.includes(swap.oldId)) log.push(`${swap.name}: module photo already swapped`);
   else {
@@ -230,6 +232,113 @@ for (const swap of SWAPS) {
     log.push(`${swap.name}: markup photo -> ${swap.file}`);
   }
 }
+
+/* 4. One row for the two cards left alone ------------------------- */
+
+/*
+ * Removing a card from rows 1 and 2 left each with a single card stretching
+ * the full width, breaking the two-per-row grid. "Hotel en la costa" moves up
+ * beside "Fábrica" and the emptied row goes away.
+ *
+ * Both of those cards carry `min-width: 650px`, which the original layout
+ * never had to satisfy twice in one row: every row paired one wide card with
+ * a flexible one. Side by side they overflow, so the hotel gives up its
+ * minimum and takes the flexible half. That also keeps the merged row to the
+ * same wide/narrow rhythm as the rows below it. Three classes deep, the rule
+ * outranks the breakpoint overrides, which set the same minimum aside anyway.
+ */
+const ROW_KEEP = "framer-3qmzn2";   // Project Card Row 1, holds "Fábrica"
+const ROW_DROP = "framer-163orp9";  // Project Card Row 2, holds the hotel
+const MOVED_CARD = "framer-1wruy2j-container";
+
+// A descendant combinator, not a child one: before hydration each card is
+// still wrapped in its breakpoint variant div, so `>` would not match.
+const MERGED_ROW_RULE =
+  ` .framer-IqCdm .${ROW_KEEP} .${MOVED_CARD} { min-width: 0px; }`;
+
+/** Inserts `text` as the last entry of the children array ending the call. */
+function appendChild(host, cardText) {
+  const close = host.lastIndexOf("]");
+  if (close < 0) throw new Error("appendChild: no children array");
+  return host.slice(0, close) + "," + cardText + host.slice(close);
+}
+
+{
+  const rowAnchor = "f(`div`,{className:`" + ROW_DROP + "`";
+  const at = chunk.indexOf(rowAnchor);
+  if (at < 0) log.push("rows: already merged in the module");
+  else {
+    const rowStart = chunk.lastIndexOf(PURE_ANY, at);
+    const rowEnd = endOfCall(chunk, rowStart);
+    const row = chunk.slice(rowStart, rowEnd);
+
+    const cardAt = row.indexOf("className:`" + MOVED_CARD + "`");
+    if (cardAt < 0) throw new Error("rows: the hotel card is not in row 2");
+    const cardStart = enclosingCall(row, cardAt, 3);
+    const card = row.slice(cardStart, endOfCall(row, cardStart));
+
+    chunk = spliceSibling(chunk, rowStart, rowEnd);
+
+    const keepAt = chunk.indexOf("f(`div`,{className:`" + ROW_KEEP + "`");
+    const keepStart = chunk.lastIndexOf(PURE_ANY, keepAt);
+    const keepEnd = endOfCall(chunk, keepStart);
+    chunk = chunk.slice(0, keepStart) + appendChild(chunk.slice(keepStart, keepEnd), card) + chunk.slice(keepEnd);
+    log.push("rows: hotel card moved into row 1, empty row removed (module)");
+  }
+
+  // In the markup every card sits in its own `ssr-variant` wrapper, one per
+  // breakpoint, so the wrapper travels with the card. Row 1 still carries the
+  // empty wrapper the retired card left behind; it goes at the same time.
+  const dropRange = divRange(html, ROW_DROP);
+  if (!dropRange) log.push("rows: already merged in the markup");
+  else {
+    const rowHtml = html.slice(dropRange[0], dropRange[1]);
+    const wrapRange = divRange(rowHtml, "ssr-variant");
+    if (!wrapRange) throw new Error("rows: no variant wrapper in row 2 markup");
+    const wrapHtml = rowHtml.slice(wrapRange[0], wrapRange[1]);
+    if (!wrapHtml.includes(MOVED_CARD)) throw new Error("rows: row 2's first wrapper is not the hotel card");
+
+    html = html.slice(0, dropRange[0]) + html.slice(dropRange[1]);
+
+    let keepRange = divRange(html, ROW_KEEP);
+    if (!keepRange) throw new Error("rows: row 1 is missing from the markup");
+    let keepHtml = html.slice(keepRange[0], keepRange[1]);
+    keepHtml = keepHtml.replace('<div class="ssr-variant"></div>', "");
+    keepHtml = keepHtml.slice(0, keepHtml.length - "</div>".length) + wrapHtml + "</div>";
+    html = html.slice(0, keepRange[0]) + keepHtml + html.slice(keepRange[1]);
+    log.push("rows: hotel card moved into row 1, empty row removed (markup)");
+  }
+}
+
+/*
+ * The same rule has to reach two stylesheets written in different styles: the
+ * module spaces its CSS out, the markup ships it minified. Rather than match
+ * either spelling, find the rule that sets the 650px minimum and slip the
+ * override in just after it.
+ */
+function addMergedRowRule(text, label) {
+  if (text.includes(MERGED_ROW_RULE.trim())) {
+    log.push(`merged-row CSS: already in the ${label}`);
+    return text;
+  }
+  const at = text.indexOf("min-width: 650px");
+  const minified = at < 0 ? text.indexOf("min-width:650px") : -1;
+  const found = at >= 0 ? at : minified;
+  if (found < 0) {
+    log.push(`merged-row CSS: the 650px rule is not in the ${label}`);
+    return text;
+  }
+  const close = text.indexOf("}", found);
+  if (close < 0) {
+    log.push(`merged-row CSS: unterminated rule in the ${label}`);
+    return text;
+  }
+  log.push(`merged-row CSS: added to the ${label}`);
+  return text.slice(0, close + 1) + MERGED_ROW_RULE + text.slice(close + 1);
+}
+
+chunk = addMergedRowRule(chunk, "module");
+html = addMergedRowRule(html, "markup");
 
 fs.writeFileSync(CHUNK, chunk);
 fs.writeFileSync(HTML, html);
