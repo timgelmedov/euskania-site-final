@@ -300,19 +300,30 @@ for (const card of RECONTENT) {
  *
  * Both of those cards carry `min-width: 650px`, which the original layout
  * never had to satisfy twice in one row: every row paired one wide card with
- * a flexible one. Side by side they overflow, so the hotel gives up its
- * minimum and takes the flexible half. That also keeps the merged row to the
- * same wide/narrow rhythm as the rows below it. Three classes deep, the rule
- * outranks the breakpoint overrides, which set the same minimum aside anyway.
+ * a flexible one. Side by side they overflow, so one of them has to give up
+ * its minimum and take the narrow half.
+ *
+ * Which one decides where the seam between the two cards falls. Rows two and
+ * three read wide-left then wide-right, so row one takes the narrow card on
+ * the left: the seam then shifts across the centre line row by row instead of
+ * repeating itself. "Fábrica" is the one that yields.
+ *
+ * Three classes deep, the rule outranks the breakpoint overrides, which set
+ * the same minimum aside anyway.
  */
 const ROW_KEEP = "framer-3qmzn2";   // Project Card Row 1, holds "Fábrica"
 const ROW_DROP = "framer-163orp9";  // Project Card Row 2, holds the hotel
 const MOVED_CARD = "framer-1wruy2j-container";
+const NARROWED_CARD = "framer-z0atlh-container"; // "Fábrica"
 
 // A descendant combinator, not a child one: before hydration each card is
 // still wrapped in its breakpoint variant div, so `>` would not match.
 const MERGED_ROW_RULE =
-  ` .framer-IqCdm .${ROW_KEEP} .${MOVED_CARD} { min-width: 0px; }`;
+  ` .framer-IqCdm .${ROW_KEEP} .${NARROWED_CARD} { min-width: 0px; }`;
+// Any earlier version of the rule, so re-running cannot leave two behind and
+// flatten the row into equal halves.
+const MERGED_ROW_RULE_ANY =
+  / \.framer-IqCdm \.framer-3qmzn2 \.framer-[0-9a-z]+-container \{ min-width: 0px; \}/g;
 
 /** Inserts `text` as the last entry of the children array ending the call. */
 function appendChild(host, cardText) {
@@ -375,10 +386,10 @@ function appendChild(host, cardText) {
  * override in just after it.
  */
 function addMergedRowRule(text, label) {
-  if (text.includes(MERGED_ROW_RULE.trim())) {
-    log.push(`merged-row CSS: already in the ${label}`);
-    return text;
-  }
+  const stripped = text.replace(MERGED_ROW_RULE_ANY, "");
+  if (stripped !== text) log.push(`merged-row CSS: dropped the previous rule from the ${label}`);
+  text = stripped;
+
   const at = text.indexOf("min-width: 650px");
   const minified = at < 0 ? text.indexOf("min-width:650px") : -1;
   const found = at >= 0 ? at : minified;
